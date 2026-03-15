@@ -1,0 +1,6 @@
+bin/
+obj/
+_temp_check/
+*.user
+*.suo
+.vs/
