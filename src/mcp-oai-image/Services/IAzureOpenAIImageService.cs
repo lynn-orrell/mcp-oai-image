@@ -19,6 +19,7 @@ public interface IAzureOpenAIImageService
         string prompt,
         byte[] imageBytes,
         byte[]? maskBytes = null,
+        List<byte[]>? additionalImages = null,
         string? size = null,
         string? quality = null,
         string? inputFidelity = null,

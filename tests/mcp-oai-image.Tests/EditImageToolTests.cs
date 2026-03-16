@@ -4,6 +4,7 @@ using McpOaiImage.Services;
 using McpOaiImage.Tools;
 using ModelContextProtocol.Protocol;
 using Moq;
+using System.Text.Json;
 
 namespace mcp_oai_image.Tests;
 
@@ -31,6 +32,7 @@ public sealed class EditImageToolTests : IDisposable
             .Setup(s => s.EditImageAsync(
                 prompt,
                 It.Is<byte[]>(bytes => bytes.SequenceEqual(SourceImageBytes)),
+                null,
                 null,
                 null,
                 null,
@@ -78,6 +80,7 @@ public sealed class EditImageToolTests : IDisposable
                     null,
                     null,
                     null,
+                    null,
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync([
                     new ImageGenerationResult { ImageBytes = GeneratedImageBytes }
@@ -112,6 +115,7 @@ public sealed class EditImageToolTests : IDisposable
             .Setup(s => s.EditImageAsync(
                 prompt,
                 It.Is<byte[]>(bytes => bytes.SequenceEqual(SourceImageBytes)),
+                null,
                 null,
                 null,
                 null,
@@ -178,6 +182,7 @@ public sealed class EditImageToolTests : IDisposable
                 null,
                 null,
                 null,
+                null,
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync([
                 new ImageGenerationResult { ImageBytes = GeneratedImageBytes }
@@ -202,6 +207,7 @@ public sealed class EditImageToolTests : IDisposable
             .Setup(s => s.EditImageAsync(
                 prompt,
                 It.Is<byte[]>(bytes => bytes.SequenceEqual(SourceImageBytes)),
+                null,
                 null,
                 null,
                 null,
@@ -242,6 +248,7 @@ public sealed class EditImageToolTests : IDisposable
                 null,
                 null,
                 null,
+                null,
                 85,
                 "opaque",
                 It.IsAny<CancellationToken>()))
@@ -275,6 +282,7 @@ public sealed class EditImageToolTests : IDisposable
                 null,
                 null,
                 null,
+                null,
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("edit service failed"));
 
@@ -283,6 +291,103 @@ public sealed class EditImageToolTests : IDisposable
         TextContentBlock result = await GetSingleTextBlockAsync(sut.EditImage(prompt, imagePath));
 
         result.Text.Should().Be("Image edit failed: edit service failed");
+        service.VerifyAll();
+    }
+
+    [Fact]
+    public async Task EditImage_WithAdditionalImagePaths_ReadsAllFilesAndPassesToService()
+    {
+        const string prompt = "combine the logo with the photo";
+        byte[] additionalImageBytes = [10, 20, 30, 40];
+        string imagePath = CreateTempFile(SourceImageBytes, "photo.png");
+        string additionalPath = CreateTempFile(additionalImageBytes, "logo.png");
+        string additionalImagePathsJson = JsonSerializer.Serialize(new[] { additionalPath });
+
+        Mock<IAzureOpenAIImageService> service = new(MockBehavior.Strict);
+        service
+            .Setup(s => s.EditImageAsync(
+                prompt,
+                It.Is<byte[]>(bytes => bytes.SequenceEqual(SourceImageBytes)),
+                null,
+                It.Is<List<byte[]>>(list => list.Count == 1 && list[0].SequenceEqual(additionalImageBytes)),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync([
+                new ImageGenerationResult { ImageBytes = GeneratedImageBytes }
+            ]);
+
+        EditImageTool sut = new(service.Object);
+
+        List<ContentBlock> result = (await sut.EditImage(prompt, imagePath, additionalImagePaths: additionalImagePathsJson)).ToList();
+
+        result.Should().ContainSingle().Which.Should().BeOfType<ImageContentBlock>();
+        service.VerifyAll();
+    }
+
+    [Fact]
+    public async Task EditImage_WithMissingAdditionalImageFile_ReturnsMissingFileError()
+    {
+        string imagePath = CreateTempFile(SourceImageBytes, "photo.png");
+        string missingPath = Path.Combine(_tempDirectory, "missing-logo.png");
+        string additionalImagePathsJson = JsonSerializer.Serialize(new[] { missingPath });
+
+        Mock<IAzureOpenAIImageService> service = new(MockBehavior.Strict);
+        EditImageTool sut = new(service.Object);
+
+        TextContentBlock result = await GetSingleTextBlockAsync(sut.EditImage("prompt", imagePath, additionalImagePaths: additionalImagePathsJson));
+
+        result.Text.Should().Be($"Additional image file was not found: {missingPath}");
+        service.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task EditImage_WithInvalidAdditionalImagePathsJson_ReturnsJsonError()
+    {
+        string imagePath = CreateTempFile(SourceImageBytes, "photo.png");
+
+        Mock<IAzureOpenAIImageService> service = new(MockBehavior.Strict);
+        EditImageTool sut = new(service.Object);
+
+        TextContentBlock result = await GetSingleTextBlockAsync(sut.EditImage("prompt", imagePath, additionalImagePaths: "not valid json"));
+
+        result.Text.Should().Be("additionalImagePaths must be a valid JSON array of file path strings.");
+        service.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task EditImage_WithEmptyAdditionalImagePaths_PassesNullToService()
+    {
+        const string prompt = "brighten the photo";
+        string imagePath = CreateTempFile(SourceImageBytes, "photo.png");
+
+        Mock<IAzureOpenAIImageService> service = new(MockBehavior.Strict);
+        service
+            .Setup(s => s.EditImageAsync(
+                prompt,
+                It.Is<byte[]>(bytes => bytes.SequenceEqual(SourceImageBytes)),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync([
+                new ImageGenerationResult { ImageBytes = GeneratedImageBytes }
+            ]);
+
+        EditImageTool sut = new(service.Object);
+
+        List<ContentBlock> result = (await sut.EditImage(prompt, imagePath, additionalImagePaths: "[]")).ToList();
+
+        result.Should().ContainSingle().Which.Should().BeOfType<ImageContentBlock>();
         service.VerifyAll();
     }
 

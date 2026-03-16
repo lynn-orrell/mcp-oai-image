@@ -3,6 +3,7 @@ using McpOaiImage.Services;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using System.ComponentModel;
+using System.Text.Json;
 
 namespace McpOaiImage.Tools;
 
@@ -13,11 +14,12 @@ public class EditImageTool
 
     public EditImageTool(IAzureOpenAIImageService service) => _service = service;
 
-    [McpServerTool, Description("Edits an image using a text prompt and optional mask for inpainting via Azure OpenAI Image 1.5")]
+    [McpServerTool, Description("Edits an image using a text prompt and optional mask for inpainting via Azure OpenAI Image 1.5. Supports multiple input images (e.g., combining a photo with a logo).")]
     public async Task<IEnumerable<ContentBlock>> EditImage(
         [Description("Text description of the desired edit")] string prompt,
-        [Description("Absolute file path to the source image to edit")] string imagePath,
+        [Description("Absolute file path to the primary source image to edit")] string imagePath,
         [Description("Absolute file path to the mask image (white areas will be edited, black areas preserved). Optional.")] string? maskPath = null,
+        [Description("JSON array of absolute file paths to additional reference images, e.g. [\"C:\\\\logo.png\", \"C:\\\\ref.jpg\"]. Optional.")] string? additionalImagePaths = null,
         [Description("Output dimensions: 1024x1024, 1024x1536, 1536x1024, or auto")] string? size = null,
         [Description("Image quality: low, medium, high, or auto")] string? quality = null,
         [Description("Fidelity to the input image: low or high")] string? inputFidelity = null,
@@ -43,6 +45,36 @@ public class EditImageTool
             ];
         }
 
+        List<string>? additionalPaths = null;
+        if (!string.IsNullOrWhiteSpace(additionalImagePaths))
+        {
+            try
+            {
+                additionalPaths = JsonSerializer.Deserialize<List<string>>(additionalImagePaths);
+            }
+            catch (JsonException)
+            {
+                return
+                [
+                    new TextContentBlock { Text = "additionalImagePaths must be a valid JSON array of file path strings." }
+                ];
+            }
+
+            if (additionalPaths is not null)
+            {
+                foreach (string path in additionalPaths)
+                {
+                    if (!File.Exists(path))
+                    {
+                        return
+                        [
+                            new TextContentBlock { Text = $"Additional image file was not found: {path}" }
+                        ];
+                    }
+                }
+            }
+        }
+
         string mimeType = ImageFileHelper.ResolveMimeType(outputFileFormat);
         string fileExtension = ImageFileHelper.ResolveFileExtension(outputFileFormat);
 
@@ -53,10 +85,21 @@ public class EditImageTool
                 ? null
                 : await File.ReadAllBytesAsync(maskPath, cancellationToken).ConfigureAwait(false);
 
+            List<byte[]>? additionalImages = null;
+            if (additionalPaths is { Count: > 0 })
+            {
+                additionalImages = [];
+                foreach (string path in additionalPaths)
+                {
+                    additionalImages.Add(await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false));
+                }
+            }
+
             List<ImageGenerationResult> results = await _service.EditImageAsync(
                 prompt,
                 imageBytes,
                 maskBytes,
+                additionalImages,
                 size,
                 quality,
                 inputFidelity,

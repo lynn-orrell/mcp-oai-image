@@ -7,6 +7,8 @@ using McpOaiImage.Models;
 using Microsoft.Extensions.Options;
 using OpenAI.Images;
 using System.ClientModel;
+using System.ClientModel.Primitives;
+using System.Text.Json;
 
 namespace McpOaiImage.Services;
 
@@ -84,6 +86,7 @@ public class AzureOpenAIImageService : IAzureOpenAIImageService
         string prompt,
         byte[] imageBytes,
         byte[]? maskBytes = null,
+        List<byte[]>? additionalImages = null,
         string? size = null,
         string? quality = null,
         string? inputFidelity = null,
@@ -102,6 +105,14 @@ public class AzureOpenAIImageService : IAzureOpenAIImageService
         if (imageBytes.Length == 0)
         {
             throw new ArgumentException("Image bytes are required.", nameof(imageBytes));
+        }
+
+        if (additionalImages is { Count: > 0 })
+        {
+            return await EditMultipleImagesAsync(
+                prompt, imageBytes, additionalImages, maskBytes,
+                size, quality, inputFidelity, outputFileFormat, outputCompression, background,
+                cancellationToken).ConfigureAwait(false);
         }
 
         ImageEditOptions options = new()
@@ -151,6 +162,112 @@ public class AzureOpenAIImageService : IAzureOpenAIImageService
         catch (ClientResultException ex)
         {
             throw new InvalidOperationException($"Azure OpenAI image edit failed: {ex.Message}", ex);
+        }
+    }
+
+    private async Task<List<ImageGenerationResult>> EditMultipleImagesAsync(
+        string prompt,
+        byte[] primaryImageBytes,
+        List<byte[]> additionalImages,
+        byte[]? maskBytes,
+        string? size,
+        string? quality,
+        string? inputFidelity,
+        string? outputFileFormat,
+        int? outputCompression,
+        string? background,
+        CancellationToken cancellationToken)
+    {
+        using var multipartContent = new MultipartFormDataContent();
+
+        multipartContent.Add(new ByteArrayContent(primaryImageBytes), "image[]", "image_0.png");
+        for (int i = 0; i < additionalImages.Count; i++)
+        {
+            multipartContent.Add(new ByteArrayContent(additionalImages[i]), "image[]", $"image_{i + 1}.png");
+        }
+
+        multipartContent.Add(new StringContent(prompt), "prompt");
+
+        if (maskBytes is { Length: > 0 })
+        {
+            multipartContent.Add(new ByteArrayContent(maskBytes), "mask", "mask.png");
+        }
+
+        AddOptionIfNotNull(multipartContent, "size", size);
+        AddOptionIfNotNull(multipartContent, "quality", quality);
+        AddOptionIfNotNull(multipartContent, "input_fidelity", inputFidelity);
+        AddOptionIfNotNull(multipartContent, "output_format", outputFileFormat);
+        AddOptionIfNotNull(multipartContent, "background", background);
+
+        if (outputCompression is not null)
+        {
+            multipartContent.Add(new StringContent(outputCompression.Value.ToString()), "output_compression");
+        }
+
+        try
+        {
+            byte[] requestBytes = await multipartContent.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            string contentType = multipartContent.Headers.ContentType!.ToString();
+
+            BinaryContent binaryContent = BinaryContent.Create(BinaryData.FromBytes(requestBytes));
+            RequestOptions requestOptions = new() { CancellationToken = cancellationToken };
+
+            ClientResult result = await _imageClient.GenerateImageEditsAsync(binaryContent, contentType, requestOptions).ConfigureAwait(false);
+
+            return ParseRawEditResponse(result.GetRawResponse());
+        }
+        catch (RequestFailedException ex)
+        {
+            throw new InvalidOperationException($"Azure OpenAI image edit failed: {ex.Message}", ex);
+        }
+        catch (ClientResultException ex)
+        {
+            throw new InvalidOperationException($"Azure OpenAI image edit failed: {ex.Message}", ex);
+        }
+    }
+
+    private static List<ImageGenerationResult> ParseRawEditResponse(PipelineResponse response)
+    {
+        List<ImageGenerationResult> results = [];
+
+        using JsonDocument doc = JsonDocument.Parse(response.Content);
+        JsonElement root = doc.RootElement;
+
+        if (!root.TryGetProperty("data", out JsonElement dataArray))
+        {
+            return results;
+        }
+
+        foreach (JsonElement item in dataArray.EnumerateArray())
+        {
+            byte[]? imageBytes = null;
+            string? revisedPrompt = null;
+
+            if (item.TryGetProperty("b64_json", out JsonElement b64Element))
+            {
+                imageBytes = Convert.FromBase64String(b64Element.GetString()!);
+            }
+
+            if (item.TryGetProperty("revised_prompt", out JsonElement promptElement))
+            {
+                revisedPrompt = promptElement.GetString();
+            }
+
+            results.Add(new ImageGenerationResult
+            {
+                ImageBytes = imageBytes,
+                RevisedPrompt = revisedPrompt
+            });
+        }
+
+        return results;
+    }
+
+    private static void AddOptionIfNotNull(MultipartFormDataContent content, string name, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            content.Add(new StringContent(value), name);
         }
     }
 

@@ -13,7 +13,7 @@
 
     <!-- NuGet package metadata -->
     <PackageId>mcp-oai-image</PackageId>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Authors>Lynn Orrell</Authors>
     <Description>MCP server for Azure OpenAI Image 1.5 (gpt-image-1) — text-to-image generation and image editing/inpainting via the Model Context Protocol.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

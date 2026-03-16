@@ -262,13 +262,14 @@ Behavior notes:
 
 ### `edit_image`
 
-Edits an existing image using a prompt, with optional mask-based inpainting.
+Edits an existing image using a prompt, with optional mask-based inpainting. Supports multiple input images for reference-based editing (e.g., combining a photo with a logo).
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `prompt` | string | Yes | Text description of the desired edit |
-| `imagePath` | string | Yes | Absolute path to the source image |
+| `imagePath` | string | Yes | Absolute path to the primary source image |
 | `maskPath` | string | No | Absolute path to the optional mask image |
+| `additionalImagePaths` | string | No | JSON array of absolute paths to additional reference images, e.g. `["C:\\logo.png"]` |
 | `size` | string | No | `1024x1024`, `1024x1536`, `1536x1024`, `auto` |
 | `quality` | string | No | `low`, `medium`, `high`, `auto` |
 | `inputFidelity` | string | No | `low`, `high` |
@@ -280,8 +281,9 @@ Edits an existing image using a prompt, with optional mask-based inpainting.
 Behavior notes:
 
 - `imagePath` must point to an existing local file.
-- `maskPath` is optional; when provided, it must point to an existing local file.
-- White areas of the mask are edited; black areas are preserved.
+- `maskPath` is optional; when provided, it must point to an existing local file. White areas of the mask are edited; black areas are preserved. The mask is applied to the primary image.
+- `additionalImagePaths` enables multi-image editing — for example, providing a photo and a logo to stamp the logo onto the photo. All paths must point to existing files.
+- When using `inputFidelity: "high"`, input image details are better preserved. The first image gets the highest fidelity.
 - When `outputPath` is provided, the edited image is saved to disk and the file path is included in the response.
 
 ## Example Prompts
@@ -290,6 +292,7 @@ Behavior notes:
 - "Generate 3 variations of a minimalist logo for a coffee shop with a transparent background"
 - "Generate a logo and save it to C:\images" (with `outputPath`)
 - "Edit this image to add a rainbow in the sky" (with `imagePath`)
+- "Stamp this logo onto the woman's shirt" (with `imagePath` + `additionalImagePaths` containing the logo)
 
 ## Running Tests
 
